@@ -62,3 +62,32 @@ gcc - std = c11 - Wall - o convert_and_archive convert_and_archive.c
 . / convert_and_archive russian.txt archive.tar
 
 
+
+#!/bin/bash
+# Компиляция всех лабораторных работ №7–№10
+set - e
+
+CC = ${ CC:-gcc }
+CFLAGS_BASE = "-std=c11 -Wall -Wextra -Wpedantic -O2"
+CFLAGS_PTHREAD = "$CFLAGS_BASE -pthread"
+
+echo "=== Лабораторная №7 ==="
+$CC $CFLAGS_BASE pipe_w_wc.c - o pipe_w_wc
+$CC $CFLAGS_BASE fifo_server.c - o fifo_server
+$CC $CFLAGS_BASE fifo_client.c - o fifo_client
+
+echo "=== Лабораторная №8 ==="
+$CC $CFLAGS_BASE prime_client.c - o prime_client
+$CC $CFLAGS_BASE prime_server.c - o prime_server
+
+echo "=== Лабораторная №9 ==="
+$CC $CFLAGS_PTHREAD threads_demo.c - o threads_demo
+$CC $CFLAGS_PTHREAD sum_positive.c - o sum_positive
+
+echo "=== Лабораторная №10 ==="
+$CC $CFLAGS_PTHREAD bees.c - o bees
+
+echo "Все программы собраны."
+
+
+
