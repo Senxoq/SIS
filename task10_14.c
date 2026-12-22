@@ -24,7 +24,7 @@ static void *bear_thread(void *arg)
         if (stop) { pthread_mutex_unlock(&mtx); break; }
         bear_section = rand() % N;
         pthread_mutex_unlock(&mtx);
-        usleep((useconds_t)(200000 + rand() % 800000));
+        sleep(1);
     }
     return NULL;
 }
@@ -37,7 +37,7 @@ static void *swarm_thread(void *arg)
         if (stop) { pthread_mutex_unlock(&mtx); break; }
         pthread_mutex_unlock(&mtx);
 
-        usleep((useconds_t)(300000 + rand() % 700000));
+        sleep(1);
 
         pthread_mutex_lock(&mtx);
         if (stop) { pthread_mutex_unlock(&mtx); break; }
@@ -48,7 +48,7 @@ static void *swarm_thread(void *arg)
             fflush(stdout);
             pthread_mutex_unlock(&mtx);
 
-            usleep(1500000);
+            sleep(1);
 
             pthread_mutex_lock(&mtx);
             printf("[Swarm %d] Punishment done, returning to hive.\n", id);
