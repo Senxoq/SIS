@@ -1,133 +1,148 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-#include <errno.h>
 #include <unistd.h>
-#include <pthread.h>
+#include <signal.h>
 #include <time.h>
 
-static int M;
+static pthread_mutex_t mtx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  cond = PTHREAD_COND_INITIALIZER;
+
 static int N;
 static int bear_section;
-static int next_section = 0;
-static int found = 0;
-static int found_by = -1;
-static int found_section = -1;
+static int bear_found = 0;
+static int returned = 0;
+static int stop = 0;
 
-static pthread_mutex_t pool_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t found_mutex = PTHREAD_MUTEX_INITIALIZER;
-
-struct thread_arg {
-    int id;
-};
-
-static void random_sleep(int max_us) {
-    if (max_us <= 0) return;
-    int us = rand() % max_us;
-    usleep(us);
-}
-
-static void* bee_thread(void* arg) {
-    struct thread_arg* ta = (struct thread_arg*)arg;
-    int my_id = ta->id;
-
-    for (;;) {
-        int section;
-
-        pthread_mutex_lock(&pool_mutex);
-        if (found || next_section >= M) {
-            pthread_mutex_unlock(&pool_mutex);
+static void *bear_thread(void *arg)
+{
+    (void)arg;
+    while (1) {
+        pthread_mutex_lock(&mtx);
+        if (stop) {
+            pthread_mutex_unlock(&mtx);
             break;
         }
-        section = next_section++;
-        pthread_mutex_unlock(&pool_mutex);
-
-        printf("Стая %d прочёсывает участок %d...\n", my_id, section);
-        fflush(stdout);
-        random_sleep(300000);
-
-        if (section == bear_section) {
-            pthread_mutex_lock(&found_mutex);
-            if (!found) {
-                found = 1;
-                found_by = my_id;
-                found_section = section;
-                printf("Стая %d НАШЛА медведя на участке %d! Начинаем наказание...\n",
-                    my_id, section);
-                fflush(stdout);
-                usleep(200000);
-                printf("Стая %d закончила наказание и возвращается в улей.\n", my_id);
-                fflush(stdout);
-            }
-            pthread_mutex_unlock(&found_mutex);
-            break;
-        }
-        else {
-            printf("Стая %d: на участке %d медведя нет, возвращается в улей.\n",
-                my_id, section);
-            fflush(stdout);
-        }
+        bear_section = rand() % N;
+        pthread_mutex_unlock(&mtx);
+        usleep((useconds_t)(200000 + rand() % 800000));
     }
-
     return NULL;
 }
 
-int main(void) {
+static void *swarm_thread(void *arg)
+{
+    int id = *(int *)arg;
+
+    while (1) {
+        pthread_mutex_lock(&mtx);
+        if (stop) {
+            pthread_mutex_unlock(&mtx);
+            break;
+        }
+        pthread_mutex_unlock(&mtx);
+
+        usleep((useconds_t)(300000 + rand() % 700000));
+
+        pthread_mutex_lock(&mtx);
+        if (stop) {
+            pthread_mutex_unlock(&mtx);
+            break;
+        }
+
+        if (bear_section == id && !bear_found) {
+            bear_found = 1;
+            printf("[Swarm %d] Found Winnie-the-Pooh at section %d! "
+                   "Punishing...\n", id, id);
+            pthread_mutex_unlock(&mtx);
+
+            usleep(1500000);
+
+            pthread_mutex_lock(&mtx);
+            printf("[Swarm %d] Punishment done, returning to hive.\n", id);
+            stop = 1;
+            pthread_cond_broadcast(&cond);
+            pthread_mutex_unlock(&mtx);
+            break;
+        } else {
+            returned++;
+            printf("[Swarm %d] Section %d searched, bear not found. "
+                   "Returning to hive (%d/%d).\n", id, id, returned, N);
+
+            if (returned == N) {
+                stop = 1;
+                pthread_cond_broadcast(&cond);
+            }
+            pthread_mutex_unlock(&mtx);
+            break;
+        }
+    }
+    return NULL;
+}
+
+static void on_sigint(int sig)
+{
+    (void)sig;
+    pthread_mutex_lock(&mtx);
+    stop = 1;
+    pthread_cond_broadcast(&cond);
+    pthread_mutex_unlock(&mtx);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 2) {
+        fprintf(stderr, "Usage: %s <N>\n", argv[0]);
+        return 1;
+    }
+    N = atoi(argv[1]);
+    if (N <= 0) {
+        fprintf(stderr, "N must be > 0\n");
+        return 1;
+    }
+
     srand((unsigned)time(NULL));
 
-    printf("Введите число участков леса M: ");
-    if (scanf("%d", &M) != 1 || M <= 0) {
-        fprintf(stderr, "Некорректное M\n");
-        return 1;
-    }
-    printf("Введите число стай пчёл N: ");
-    if (scanf("%d", &N) != 1 || N <= 0) {
-        fprintf(stderr, "Некорректное N\n");
-        return 1;
-    }
+    struct sigaction sa;
+    sa.sa_handler = on_sigint;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGINT, &sa, NULL);
 
-    bear_section = rand() % M;
-    printf("Медведь сидит на участке %d (это секрет, пчёлы не знают)\n\n", bear_section);
-
-    pthread_t* threads = calloc(N, sizeof(pthread_t));
-    struct thread_arg* args = calloc(N, sizeof(struct thread_arg));
-    if (!threads || !args) {
-        fprintf(stderr, "Ошибка выделения памяти\n");
-        free(threads); free(args);
+    pthread_t bear;
+    pthread_t *swarms = malloc(sizeof(pthread_t) * (size_t)N);
+    int *ids = malloc(sizeof(int) * (size_t)N);
+    if (!swarms || !ids) {
+        perror("malloc");
         return 1;
     }
 
+    if (pthread_create(&bear, NULL, bear_thread, NULL) != 0) {
+        perror("pthread_create bear");
+        return 1;
+    }
     for (int i = 0; i < N; i++) {
-        args[i].id = i;
-        int rc = pthread_create(&threads[i], NULL, bee_thread, &args[i]);
-        if (rc != 0) {
-            fprintf(stderr, "pthread_create failed for thread %d: %s\n", i, strerror(rc));
-            for (int j = 0; j < i; j++) pthread_join(threads[j], NULL);
-            free(threads); free(args);
+        ids[i] = i;
+        if (pthread_create(&swarms[i], NULL, swarm_thread, &ids[i]) != 0) {
+            perror("pthread_create swarm");
             return 1;
         }
     }
 
+    pthread_join(bear, NULL);
     for (int i = 0; i < N; i++) {
-        int rc = pthread_join(threads[i], NULL);
-        if (rc != 0) {
-            fprintf(stderr, "pthread_join failed for thread %d: %s\n", i, strerror(rc));
-        }
+        pthread_join(swarms[i], NULL);
     }
 
-    printf("\n=== ИТОГ ===\n");
-    if (found) {
-        printf("Медведь найден стаей %d на участке %d и наказан.\n",
-            found_by, found_section);
+    if (bear_found) {
+        printf("\nResult: Winnie-the-Pooh found and punished.\n");
+    } else {
+        printf("\nResult: Winnie-the-Pooh not found, all swarms returned.\n");
     }
-    else {
-        printf("Медведь не найден.\n");
-    }
-    printf("Всего участков: %d, прочесано: %d, стай: %d\n", M, next_section, N);
 
-    free(threads);
-    free(args);
+    free(swarms);
+    free(ids);
     return 0;
 }
