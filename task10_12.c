@@ -21,10 +21,7 @@ static void *bear_thread(void *arg)
     (void)arg;
     while (1) {
         pthread_mutex_lock(&mtx);
-        if (stop) {
-            pthread_mutex_unlock(&mtx);
-            break;
-        }
+        if (stop) { pthread_mutex_unlock(&mtx); break; }
         bear_section = rand() % N;
         pthread_mutex_unlock(&mtx);
         usleep((useconds_t)(200000 + rand() % 800000));
@@ -35,42 +32,36 @@ static void *bear_thread(void *arg)
 static void *swarm_thread(void *arg)
 {
     int id = *(int *)arg;
-
     while (1) {
         pthread_mutex_lock(&mtx);
-        if (stop) {
-            pthread_mutex_unlock(&mtx);
-            break;
-        }
+        if (stop) { pthread_mutex_unlock(&mtx); break; }
         pthread_mutex_unlock(&mtx);
 
         usleep((useconds_t)(300000 + rand() % 700000));
 
         pthread_mutex_lock(&mtx);
-        if (stop) {
-            pthread_mutex_unlock(&mtx);
-            break;
-        }
+        if (stop) { pthread_mutex_unlock(&mtx); break; }
 
         if (bear_section == id && !bear_found) {
             bear_found = 1;
-            printf("[Swarm %d] Found Winnie-the-Pooh at section %d! "
-                   "Punishing...\n", id, id);
+            printf("[Swarm %d] Found Winnie-the-Pooh at section %d! Punishing...\n", id, id);
+            fflush(stdout);
             pthread_mutex_unlock(&mtx);
 
             usleep(1500000);
 
             pthread_mutex_lock(&mtx);
             printf("[Swarm %d] Punishment done, returning to hive.\n", id);
+            fflush(stdout);
             stop = 1;
             pthread_cond_broadcast(&cond);
             pthread_mutex_unlock(&mtx);
             break;
         } else {
             returned++;
-            printf("[Swarm %d] Section %d searched, bear not found. "
-                   "Returning to hive (%d/%d).\n", id, id, returned, N);
-
+            printf("[Swarm %d] Section %d searched, bear not found. Returning (%d/%d).\n",
+                   id, id, returned, N);
+            fflush(stdout);
             if (returned == N) {
                 stop = 1;
                 pthread_cond_broadcast(&cond);
@@ -91,15 +82,12 @@ static void on_sigint(int sig)
     pthread_mutex_unlock(&mtx);
 }
 
-int main(int argc, char **argv)
+int main(void)
 {
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s <N>\n", argv[0]);
-        return 1;
-    }
-    N = atoi(argv[1]);
-    if (N <= 0) {
-        fprintf(stderr, "N must be > 0\n");
+    printf("Enter N: ");
+    fflush(stdout);
+    if (scanf("%d", &N) != 1 || N <= 0) {
+        fprintf(stderr, "Invalid N\n");
         return 1;
     }
 
@@ -114,10 +102,7 @@ int main(int argc, char **argv)
     pthread_t bear;
     pthread_t *swarms = malloc(sizeof(pthread_t) * (size_t)N);
     int *ids = malloc(sizeof(int) * (size_t)N);
-    if (!swarms || !ids) {
-        perror("malloc");
-        return 1;
-    }
+    if (!swarms || !ids) { perror("malloc"); return 1; }
 
     if (pthread_create(&bear, NULL, bear_thread, NULL) != 0) {
         perror("pthread_create bear");
@@ -132,15 +117,12 @@ int main(int argc, char **argv)
     }
 
     pthread_join(bear, NULL);
-    for (int i = 0; i < N; i++) {
-        pthread_join(swarms[i], NULL);
-    }
+    for (int i = 0; i < N; i++) pthread_join(swarms[i], NULL);
 
-    if (bear_found) {
+    if (bear_found)
         printf("\nResult: Winnie-the-Pooh found and punished.\n");
-    } else {
+    else
         printf("\nResult: Winnie-the-Pooh not found, all swarms returned.\n");
-    }
 
     free(swarms);
     free(ids);
